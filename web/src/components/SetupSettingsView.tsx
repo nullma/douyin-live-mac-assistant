@@ -1,0 +1,543 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Copy, Save, Settings2, Terminal, Volume2 } from 'lucide-react';
+import {
+  AI_PROVIDER_PRESETS,
+  type AiProviderPreset,
+  type AppConfigPublic,
+  type BridgeStatus,
+  type MacVoiceInfo,
+  type SoundPreset,
+  type TtsEngineMode,
+} from '../../../shared/types';
+import { api } from '../services/api';
+import { listBrowserChineseVoices } from '../services/browserAudio';
+
+interface SetupSettingsViewProps {
+  status: BridgeStatus;
+  config: AppConfigPublic;
+  onConfigPatch: (patch: Parameters<typeof api.updateConfig>[0]) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+const SOUND_OPTIONS: Array<{ value: SoundPreset; label: string }> = [
+  { value: 'tink', label: 'Tink（清脆双音）' },
+  { value: 'glass', label: 'Glass（柔和玻璃）' },
+  { value: 'ping', label: 'Ping（上扬提醒）' },
+  { value: 'pop', label: 'Pop（轻快短音）' },
+  { value: 'none', label: '无提示音' },
+];
+
+export function SetupSettingsView({
+  status,
+  config,
+  onConfigPatch,
+  onToast,
+}: SetupSettingsViewProps) {
+  const [macVoices, setMacVoices] = useState<MacVoiceInfo[]>([]);
+  const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
+
+  // TTS form copy
+  const [tts, setTts] = useState(config.tts);
+  const [blockedUsersRaw, setBlockedUsersRaw] = useState(config.tts.blockedUsers.join(', '));
+  const [blockedKeywordsRaw, setBlockedKeywordsRaw] = useState(
+    config.tts.blockedKeywords.join(', '),
+  );
+
+  // AI form copy
+  const [preset, setPreset] = useState<AiProviderPreset>(config.ai.preset);
+  const [baseUrl, setBaseUrl] = useState(config.ai.baseUrl);
+  const [model, setModel] = useState(config.ai.model);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [autoSuggest, setAutoSuggest] = useState(config.ai.autoSuggestOnChat);
+  const [aiTestMsg, setAiTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingAi, setTestingAi] = useState(false);
+
+  useEffect(() => {
+    void api.getVoices().then((res) => setMacVoices(res.voices)).catch(() => {});
+    const updateBrowserVoices = () => setBrowserVoices(listBrowserChineseVoices());
+    updateBrowserVoices();
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener('voiceschanged', updateBrowserVoices);
+      return () =>
+        window.speechSynthesis.removeEventListener('voiceschanged', updateBrowserVoices);
+    }
+    return undefined;
+  }, []);
+
+  const webhookCurl = `curl -X POST http://127.0.0.1:18765/api/events \\
+  -H "Content-Type: application/json" \\
+  -d '{"type":"chat","user":"测试观众","content":"Mac 听见了吗？"}'`;
+
+  const handleSaveTts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const blockedUsers = blockedUsersRaw
+      .split(/[,，、\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const blockedKeywords = blockedKeywordsRaw
+      .split(/[,，、\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await onConfigPatch({ tts: { ...tts, blockedUsers, blockedKeywords } });
+    onToast('播报与防刷屏设置已保存');
+  };
+
+  const handleSelectPreset = (nextPreset: AiProviderPreset) => {
+    setPreset(nextPreset);
+    const found = AI_PROVIDER_PRESETS.find((p) => p.id === nextPreset);
+    if (found && nextPreset !== 'custom') {
+      setBaseUrl(found.baseUrl);
+      setModel(found.defaultModel);
+    }
+  };
+
+  const handleSaveAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onConfigPatch({
+      ai: {
+        preset,
+        baseUrl,
+        model,
+        autoSuggestOnChat: autoSuggest,
+        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+      },
+    });
+    setApiKeyInput('');
+    onToast('AI 模型配置已保存（密钥仅保留在本地）');
+  };
+
+  const handleClearKey = async () => {
+    await onConfigPatch({ ai: { clearApiKey: true } });
+    setApiKeyInput('');
+    onToast('已清除本地保存的 API Key');
+  };
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    setAiTestMsg(null);
+    try {
+      const res = await api.testAi({
+        preset,
+        baseUrl,
+        model,
+        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+      });
+      setAiTestMsg({
+        ok: res.ok,
+        text: res.ok ? `${res.message}（${res.latencyMs}ms）` : res.message,
+      });
+    } catch (err) {
+      setAiTestMsg({ ok: false, text: err instanceof Error ? err.message : '测试失败' });
+    } finally {
+      setTestingAi(false);
+    }
+  };
+
+  const activePresetMeta = AI_PROVIDER_PRESETS.find((p) => p.id === preset);
+
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>Mac 接入与设置</h1>
+          <p className="page-subtitle">
+            三步打通 macOS 后台播报与抖音网页端直播间，所有数据与 API Key 均仅保存在本机
+          </p>
+        </div>
+        <div className="header-actions">
+          <span className={`chip ${status.extensionConnected ? 'emerald' : 'amber'}`}>
+            <CheckCircle2 size={13} />
+            {status.extensionConnected ? 'Chrome 扩展在线' : '尚未检测到扩展心跳'}
+          </span>
+        </div>
+      </header>
+
+      <section className="panel" aria-label="Mac 三步接入指南">
+        <div className="panel-header">
+          <h2 className="panel-title">Mac 快速接入三步走</h2>
+        </div>
+        <div className="panel-body">
+          <div className="steps-list">
+            <div className="step-item">
+              <div className="step-num">STEP 01</div>
+              <h3>启动本地伴侣服务</h3>
+              <p>
+                在 Mac 上双击项目根目录的 <code>start-mac.command</code>，或运行{' '}
+                <code>npm start</code>，服务默认监听 <code>127.0.0.1:18765</code>。
+              </p>
+            </div>
+            <div className="step-item">
+              <div className="step-num">STEP 02</div>
+              <h3>加载 Chrome 监听扩展</h3>
+              <p>
+                打开 <code>chrome://extensions</code> → 开启右上角「开发者模式」→ 点击「加载已解压的扩展程序」，选择项目里的{' '}
+                <code>extension/</code> 文件夹。
+              </p>
+            </div>
+            <div className="step-item">
+              <div className="step-num">STEP 03</div>
+              <h3>打开直播间自动播报</h3>
+              <p>
+                用 Chrome 打开抖音直播间或主播后台（<code>live.douyin.com</code>），右下角出现「伴侣已连接」后，切到 OBS 或全屏应用也能通过耳机听见播报。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="two-col-grid">
+        <section className="panel">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              <Volume2 size={15} />
+              语音播报与防刷屏策略
+            </h2>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void api.speak('欢迎新朋友来到直播间，当前语速与提示音正常。')}
+            >
+              试听当前设置
+            </button>
+          </div>
+          <form className="panel-body form-stack" onSubmit={handleSaveTts}>
+            <div className="form-grid-2">
+              <label className="field">
+                <span className="field-label">默认播报引擎</span>
+                <select
+                  id="cfg-engine-mode"
+                  className="select"
+                  value={tts.engineMode}
+                  onChange={(e) => setTts({ ...tts, engineMode: e.target.value as TtsEngineMode })}
+                >
+                  <option value="macos">macOS 原生后台 say</option>
+                  <option value="browser">浏览器 Web Speech</option>
+                  <option value="chime-only">仅提示音</option>
+                  <option value="muted">全部静音</option>
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">macOS 发音人</span>
+                {macVoices.length > 0 ? (
+                  <select
+                    id="cfg-mac-voice"
+                    className="select"
+                    value={tts.macVoice}
+                    onChange={(e) => setTts({ ...tts, macVoice: e.target.value })}
+                  >
+                    {macVoices.map((v) => (
+                      <option key={`${v.name}-${v.locale}`} value={v.name}>
+                        {v.name} ({v.locale})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="cfg-mac-voice"
+                    type="text"
+                    className="input"
+                    value={tts.macVoice}
+                    onChange={(e) => setTts({ ...tts, macVoice: e.target.value })}
+                    placeholder="Mac 推荐 Tingting / Meijia"
+                  />
+                )}
+              </label>
+            </div>
+
+            <div className="form-grid-2">
+              <label className="field">
+                <span className="field-label">浏览器发音人</span>
+                <select
+                  id="cfg-browser-voice"
+                  className="select"
+                  value={tts.browserVoice}
+                  onChange={(e) => setTts({ ...tts, browserVoice: e.target.value })}
+                >
+                  <option value="">自动选择中文语音</option>
+                  {browserVoices.map((v) => (
+                    <option key={v.name} value={v.name}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">语速：{tts.rate} WPM</span>
+                <input
+                  id="cfg-rate"
+                  type="range"
+                  min={110}
+                  max={290}
+                  step={5}
+                  value={tts.rate}
+                  onChange={(e) => setTts({ ...tts, rate: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+
+            <div className="form-grid-2">
+              <label className="field">
+                <span className="field-label">进房提示音</span>
+                <select
+                  id="cfg-enter-sound"
+                  className="select"
+                  value={tts.enterSound}
+                  onChange={(e) => setTts({ ...tts, enterSound: e.target.value as SoundPreset })}
+                >
+                  {SOUND_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">弹幕提示音</span>
+                <select
+                  id="cfg-chat-sound"
+                  className="select"
+                  value={tts.chatSound}
+                  onChange={(e) => setTts({ ...tts, chatSound: e.target.value as SoundPreset })}
+                >
+                  {SOUND_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="form-grid-2">
+              <label className="field">
+                <span className="field-label">同用户进房冷却（秒）</span>
+                <input
+                  id="cfg-cooldown"
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={3600}
+                  value={tts.enterCooldownSec}
+                  onChange={(e) => setTts({ ...tts, enterCooldownSec: Number(e.target.value) })}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">多人进房合并窗口（毫秒）</span>
+                <input
+                  id="cfg-batch-window"
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={15000}
+                  step={500}
+                  value={tts.enterBatchWindowMs}
+                  onChange={(e) => setTts({ ...tts, enterBatchWindowMs: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+
+            <label className="field">
+              <span className="field-label">进房播报模板（支持 {'{user}'}）</span>
+              <input
+                id="cfg-tpl-enter"
+                type="text"
+                className="input"
+                value={tts.templates.enter}
+                onChange={(e) =>
+                  setTts({ ...tts, templates: { ...tts.templates, enter: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">
+                多人进房合并模板（支持 {'{users}'}、{'{count}'}）
+              </span>
+              <input
+                id="cfg-tpl-enter-batch"
+                type="text"
+                className="input"
+                value={tts.templates.enterBatch}
+                onChange={(e) =>
+                  setTts({ ...tts, templates: { ...tts.templates, enterBatch: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">弹幕播报模板（支持 {'{user}'}、{'{content}'}）</span>
+              <input
+                id="cfg-tpl-chat"
+                type="text"
+                className="input"
+                value={tts.templates.chat}
+                onChange={(e) =>
+                  setTts({ ...tts, templates: { ...tts.templates, chat: e.target.value } })
+                }
+              />
+            </label>
+            <div className="form-grid-2">
+              <label className="field">
+                <span className="field-label">屏蔽用户（逗号分隔）</span>
+                <input
+                  id="cfg-blocked-users"
+                  type="text"
+                  className="input"
+                  value={blockedUsersRaw}
+                  onChange={(e) => setBlockedUsersRaw(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">屏蔽关键词（逗号分隔）</span>
+                <input
+                  id="cfg-blocked-keywords"
+                  type="text"
+                  className="input"
+                  value={blockedKeywordsRaw}
+                  onChange={(e) => setBlockedKeywordsRaw(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <button id="btn-save-tts" type="submit" className="btn btn-primary">
+              <Save size={14} />
+              保存播报设置
+            </button>
+          </form>
+        </section>
+
+        <div className="form-stack">
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Settings2 size={15} />
+                AI 模型接口配置
+              </h2>
+              <span className={`chip ${config.ai.hasApiKey || preset === 'ollama' ? 'emerald' : ''}`}>
+                {config.ai.hasApiKey
+                  ? `已保存 ${config.ai.apiKeyPreview}`
+                  : preset === 'ollama'
+                    ? '免 Key 本地模式'
+                    : '未配置 Key（默认使用离线模板）'}
+              </span>
+            </div>
+            <form className="panel-body form-stack" onSubmit={handleSaveAi}>
+              <div className="preset-row">
+                {AI_PROVIDER_PRESETS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`preset-btn ${preset === item.id ? 'active' : ''}`}
+                    onClick={() => handleSelectPreset(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {activePresetMeta && (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {activePresetMeta.hint}
+                </p>
+              )}
+
+              <label className="field">
+                <span className="field-label">API Base URL</span>
+                <input
+                  id="cfg-ai-url"
+                  type="url"
+                  className="input"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://api.deepseek.com/v1"
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">模型名称</span>
+                <input
+                  id="cfg-ai-model"
+                  type="text"
+                  className="input"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder="deepseek-chat"
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">API Key（留空表示保留原密钥）</span>
+                <input
+                  id="cfg-ai-key"
+                  type="password"
+                  className="input"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={config.ai.hasApiKey ? '已安全保存，输入新密钥可覆盖' : 'sk-...'}
+                />
+              </label>
+              <label className="toggle-label">
+                <input
+                  id="cfg-ai-autosuggest"
+                  type="checkbox"
+                  checked={autoSuggest}
+                  onChange={(e) => setAutoSuggest(e.target.checked)}
+                />
+                收到新弹幕时自动生成回复建议
+              </label>
+
+              {aiTestMsg && (
+                <div className={`inline-note ${aiTestMsg.ok ? 'success' : 'error'}`}>
+                  {aiTestMsg.text}
+                </div>
+              )}
+
+              <div className="command-group">
+                <button id="btn-save-ai" type="submit" className="btn btn-primary">
+                  <Save size={14} />
+                  保存 AI 配置
+                </button>
+                <button
+                  id="btn-test-ai"
+                  type="button"
+                  className="btn"
+                  disabled={testingAi}
+                  onClick={() => void handleTestAi()}
+                >
+                  {testingAi ? '测试中…' : '测试连接'}
+                </button>
+                {config.ai.hasApiKey && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-danger"
+                    onClick={() => void handleClearKey()}
+                  >
+                    清除密钥
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Terminal size={15} />
+                Webhook 第三方弹幕接入
+              </h2>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(webhookCurl).catch(() => {});
+                  onToast('已复制 curl 示例');
+                }}
+              >
+                <Copy size={12} />
+                复制
+              </button>
+            </div>
+            <div className="panel-body">
+              <pre className="code-block">{webhookCurl}</pre>
+            </div>
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}

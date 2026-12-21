@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>抖音直播伴侣助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="dot" id="status-dot"></span>
+        <div>
+          <h1>Mac 伴侣监听</h1>
+          <p id="status-text" class="sub">正在检测本地服务…</p>
+        </div>
+      </div>
+      <label class="switch" title="暂停或恢复监听">
+        <input type="checkbox" id="toggle-enabled" checked />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="stats">
+      <div class="stat">
+        <strong id="stat-enter">0</strong>
+        <span>进房</span>
+      </div>
+      <div class="stat">
+        <strong id="stat-chat">0</strong>
+        <span>弹幕</span>
+      </div>
+      <div class="stat">
+        <strong id="stat-gift">0</strong>
+        <span>礼物</span>
+      </div>
+      <div class="stat">
+        <strong id="stat-follow">0</strong>
+        <span>关注</span>
+      </div>
+    </section>
+
+    <form id="settings-form" class="form">
+      <label>
+        <span>本地伴侣服务地址</span>
+        <input id="server-url" type="url" placeholder="http://127.0.0.1:18765" required />
+      </label>
+      <label>
+        <span>自定义弹幕容器选择器（可选）</span>
+        <input id="custom-selector" type="text" placeholder="留空自动识别抖音弹幕区域" />
+      </label>
+      <p id="feedback" class="feedback" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" class="btn primary">保存配置</button>
+        <button type="button" id="btn-test" class="btn">发送测试</button>
+      </div>
+    </form>
+
+    <footer class="footer">
+      <a id="open-console" href="http://127.0.0.1:18765" target="_blank" rel="noreferrer">
+        打开伴侣控制台 ↗
+      </a>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

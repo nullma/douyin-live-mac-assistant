@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "抖音直播伴侣助手 · Mac 监听扩展",
+  "version": "1.0.0",
+  "description": "实时监听抖音直播间进房、弹幕、礼物与关注动态，安全转发至本地 Mac 伴侣助手进行后台语音播报与 AI 互动提示。",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://live.douyin.com/*",
+        "https://anchor.douyin.com/*",
+        "https://studio.douyin.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "抖音直播伴侣助手",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}

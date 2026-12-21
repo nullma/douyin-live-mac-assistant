@@ -1,0 +1,11 @@
+node_modules/
+web/node_modules/
+dist/
+web/dist/
+data/store.json
+data/store.json.tmp
+.env
+.env.local
+.DS_Store
+*.log
+npm-debug.log*
