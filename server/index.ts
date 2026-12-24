@@ -20,7 +20,8 @@ import {
   testAiConnection,
 } from './aiService.js';
 import { EventHub, type RawEventInput } from './eventHub.js';
-import { CompanionStore } from './store.js';
+import { AudioBufferCache, testNeuralTtsConnection } from './neuralTts.js';
+import { CompanionStore, type StoredNeuralTtsConfig } from './store.js';
 import { listMacVoices, TtsEngine, type TtsDriver } from './ttsEngine.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -53,6 +54,7 @@ export interface CompanionServerOptions {
   dataFile?: string;
   staticDir?: string;
   ttsDriver?: TtsDriver;
+  neuralSynthesizer?: (text: string, cfg: StoredNeuralTtsConfig) => Promise<Buffer>;
 }
 
 export interface CompanionServerHandle {
@@ -81,6 +83,7 @@ export async function createCompanionServer(
 
   const store = new CompanionStore(options.dataFile);
   const hub = new EventHub();
+  const audioCache = new AudioBufferCache();
 
   let wss: WebSocketServer;
 
@@ -118,6 +121,11 @@ export async function createCompanionServer(
       },
     },
     options.ttsDriver,
+    {
+      getNeuralConfig: () => store.getNeuralTtsInternal(),
+      neuralSynthesizer: options.neuralSynthesizer,
+      audioCache,
+    },
   );
 
   let simCursor = 0;
@@ -345,6 +353,51 @@ export async function createCompanionServer(
     if (method === 'POST' && pathname === '/api/tts/skip') {
       tts.skipCurrent();
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const audioMatch = pathname.match(/^\/api\/tts\/audio\/([^/]+)$/);
+    if (method === 'GET' && audioMatch) {
+      const id = decodeURIComponent(audioMatch[1]);
+      const buf = audioCache.get(id);
+      if (!buf) {
+        sendJson(res, 404, { error: '音频已过期或不存在' });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': String(buf.length),
+        'Cache-Control': 'no-store',
+      });
+      res.end(buf);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/tts/test-neural') {
+      const body = await readJsonBody<
+        Partial<{
+          provider: StoredNeuralTtsConfig['provider'];
+          baseUrl: string;
+          model: string;
+          voice: string;
+          azureRegion: string;
+          speed: number;
+          apiKey: string;
+        }>
+      >(req);
+      const current = store.getNeuralTtsInternal();
+      const targetConfig: StoredNeuralTtsConfig = {
+        ...current,
+        ...(body.provider !== undefined ? { provider: body.provider } : {}),
+        ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl.trim() } : {}),
+        ...(body.model !== undefined ? { model: body.model.trim() } : {}),
+        ...(body.voice !== undefined ? { voice: body.voice.trim() } : {}),
+        ...(body.azureRegion !== undefined ? { azureRegion: body.azureRegion.trim() } : {}),
+        ...(body.speed !== undefined ? { speed: Number(body.speed) || current.speed } : {}),
+        ...(body.apiKey && body.apiKey.trim() ? { apiKey: body.apiKey.trim() } : {}),
+      };
+      const result = await testNeuralTtsConnection(targetConfig);
+      sendJson(res, 200, result);
       return;
     }
 

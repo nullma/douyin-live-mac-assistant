@@ -479,4 +479,151 @@ describe('HTTP & WebSocket integration', () => {
     const simBody = await simRes.json();
     assert.equal(simBody.events.length, 3);
   });
+
+  it('ranks Enhanced/Premium Chinese macOS voices ahead of compact voices', () => {
+    const sample = [
+      'Tingting            zh_CN    # 你好，我叫婷婷。',
+      '婷婷（增强）         zh_CN    # 你好，我是婷婷增强版。',
+      'Samantha            en_US    # Hello!',
+      '丽丽（高级）         zh_CN    # 你好，我是丽丽高级版。',
+      'Sinji (Enhanced)    yue_HK   # 你好，我叫善怡。',
+    ].join('\n');
+    const ranked = parseMacVoiceList(sample);
+    assert.equal(ranked[0].name, '丽丽（高级）');
+    assert.equal(ranked[1].name, 'Sinji (Enhanced)');
+    assert.equal(ranked[2].name, '婷婷（增强）');
+    assert.equal(ranked[3].name, 'Tingting');
+    assert.equal(ranked[4].name, 'Samantha');
+  });
+
+  it('masks neuralTts.apiKey and handles neural playback, fallback, and /api/tts/audio/:id', async () => {
+    const updated = await fetch(`${baseUrl}/api/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        neuralTts: {
+          provider: 'kokoro',
+          baseUrl: 'http://127.0.0.1:8880/v1',
+          voice: 'zf_xiaoxiao',
+          apiKey: 'tts-secret-token-9876',
+        },
+      }),
+    }).then((r) => r.json());
+
+    assert.equal(updated.neuralTts.hasApiKey, true);
+    assert.equal('apiKey' in updated.neuralTts, false);
+    assert.equal(updated.neuralTts.apiKeyPreview.includes('secret'), false);
+
+    // Clear key for clean local mode test
+    await fetch(`${baseUrl}/api/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ neuralTts: { clearApiKey: true } }),
+    });
+
+    // 1. macOS neural mode: calls playAudioBuffer on success, falls back to speakMac on error
+    const fakeMp3 = Buffer.from('ID3fake-mp3-audio-payload-' + 'x'.repeat(120));
+    const events: string[] = [];
+    let shouldFail = false;
+    const macDriver: TtsDriver = {
+      isMacAvailable: () => true,
+      playChime: async () => {},
+      speakMac: async (text: string) => {
+        events.push(`say:${text}`);
+      },
+      playAudioBuffer: async (buf: Buffer) => {
+        events.push(`afplay:${buf.length}`);
+      },
+      cancelCurrent: () => {},
+    };
+    const macSettings: TtsSettings = {
+      ...createDefaultTtsSettings(),
+      engineMode: 'neural',
+    };
+    const macEngine = new TtsEngine(
+      () => macSettings,
+      {},
+      macDriver,
+      {
+        getNeuralConfig: () => ({
+          provider: 'kokoro',
+          baseUrl: 'http://127.0.0.1:8880/v1',
+          model: 'kokoro',
+          voice: 'zf_xiaoxiao',
+          azureRegion: '',
+          speed: 1.0,
+          apiKey: '',
+        }),
+        neuralSynthesizer: async () => {
+          if (shouldFail) throw new Error('offline');
+          return fakeMp3;
+        },
+      },
+    );
+
+    macEngine.speakManual('第一句真人语音');
+    await new Promise((r) => setTimeout(r, 30));
+    shouldFail = true;
+    macEngine.speakManual('第二句回退语音');
+    await new Promise((r) => setTimeout(r, 30));
+    macEngine.destroy();
+
+    assert.equal(events[0], `afplay:${fakeMp3.length}`);
+    assert.equal(events[1], 'say:第二句回退语音');
+
+    // 2. Server HTTP serving of cached MP3 on non-macOS neural mode
+    const tmpDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'douyin-neural-test-'));
+    const h2 = await createCompanionServer({
+      port: 0,
+      dataFile: path.join(tmpDir2, 'store.json'),
+      ttsDriver: {
+        isMacAvailable: () => false,
+        playChime: async () => {},
+        speakMac: async () => {},
+        cancelCurrent: () => {},
+      },
+      neuralSynthesizer: async () => fakeMp3,
+    });
+    const url2 = `http://127.0.0.1:${h2.port}`;
+    try {
+      await fetch(`${url2}/api/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tts: { engineMode: 'neural' },
+          neuralTts: {
+            provider: 'kokoro',
+            baseUrl: 'http://127.0.0.1:8880/v1',
+            voice: 'zf_xiaoxiao',
+          },
+        }),
+      });
+      const ws = new WebSocket(`ws://127.0.0.1:${h2.port}/ws`);
+      let audioUrl = '';
+      await new Promise<void>((resolve) => ws.once('open', () => resolve()));
+      ws.on('message', (data) => {
+        const msg = JSON.parse(String(data)) as { type: string; payload?: { audioUrl?: string } };
+        if (msg.type === 'tts_speak' && msg.payload?.audioUrl) {
+          audioUrl = msg.payload.audioUrl;
+        }
+      });
+      await fetch(`${url2}/api/tts/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '测试网页真人音频' }),
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      ws.close();
+
+      assert.ok(audioUrl.startsWith('/api/tts/audio/'));
+      const audioRes = await fetch(`${url2}${audioUrl}`);
+      assert.equal(audioRes.status, 200);
+      assert.equal(audioRes.headers.get('content-type'), 'audio/mpeg');
+      const got = Buffer.from(await audioRes.arrayBuffer());
+      assert.deepEqual(got, fakeMp3);
+    } finally {
+      await h2.close();
+      fs.rmSync(tmpDir2, { recursive: true, force: true });
+    }
+  });
 });

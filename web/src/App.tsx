@@ -22,6 +22,7 @@ import { SetupSettingsView } from './components/SetupSettingsView';
 import { api } from './services/api';
 import {
   cancelBrowserSpeech,
+  playAudioUrl,
   playStudioChime,
   speakInBrowser,
 } from './services/browserAudio';
@@ -131,19 +132,39 @@ export function App() {
           const currentCfg = configRef.current;
           if (!currentCfg) return;
           const mode = currentCfg.tts.engineMode;
+          const interrupt = msg.payload.eventType === 'manual';
+
+          if (msg.payload.audioUrl) {
+            if (currentCfg.tts.chimeEnabled && msg.payload.chime !== 'none') {
+              playStudioChime(msg.payload.chime, currentCfg.tts.volume);
+            }
+            void playAudioUrl(msg.payload.audioUrl, currentCfg.tts.volume, { interrupt }).then(
+              (played) => {
+                if (!played && mode !== 'chime-only') {
+                  speakInBrowser(msg.payload.text, currentCfg.tts, { interrupt });
+                }
+              },
+            );
+            return;
+          }
+
+          if (mode === 'neural' && statusRef.current.macSayAvailable) {
+            // macOS server handles neural MP3 playback (and say fallback) natively via afplay
+            return;
+          }
+
           const shouldPlayInBrowser =
             mode === 'browser' ||
             mode === 'chime-only' ||
-            (mode === 'macos' && !statusRef.current.macSayAvailable);
+            (mode === 'macos' && !statusRef.current.macSayAvailable) ||
+            (mode === 'neural' && !statusRef.current.macSayAvailable);
 
           if (shouldPlayInBrowser) {
             if (currentCfg.tts.chimeEnabled && msg.payload.chime !== 'none') {
               playStudioChime(msg.payload.chime, currentCfg.tts.volume);
             }
             if (mode !== 'chime-only') {
-              speakInBrowser(msg.payload.text, currentCfg.tts, {
-                interrupt: msg.payload.eventType === 'manual',
-              });
+              speakInBrowser(msg.payload.text, currentCfg.tts, { interrupt });
             }
           }
         } else if (msg.type === 'tts_done') {

@@ -102,7 +102,47 @@ export function speakInBrowser(
   window.speechSynthesis.speak(utter);
 }
 
+let activeAudio: HTMLAudioElement | null = null;
+
+export function playAudioUrl(
+  url: string,
+  volume = 0.9,
+  options?: { interrupt?: boolean },
+): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (options?.interrupt && activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+  return new Promise((resolve) => {
+    const audio = new Audio(url);
+    audio.volume = Math.max(0, Math.min(1, volume));
+    activeAudio = audio;
+    const cleanup = () => {
+      if (activeAudio === audio) {
+        activeAudio = null;
+      }
+    };
+    audio.addEventListener('ended', () => {
+      cleanup();
+      resolve(true);
+    });
+    audio.addEventListener('error', () => {
+      cleanup();
+      resolve(false);
+    });
+    audio.play().catch(() => {
+      cleanup();
+      resolve(false);
+    });
+  });
+}
+
 export function cancelBrowserSpeech(): void {
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
 }

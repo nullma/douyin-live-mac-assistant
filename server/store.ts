@@ -8,6 +8,9 @@ import type {
   AppConfigPublic,
   AppConfigUpdate,
   FaqItem,
+  NeuralTtsConfigPublic,
+  NeuralTtsConfigUpdate,
+  NeuralTtsProvider,
   PersonaConfig,
   ScriptItem,
   TtsSettings,
@@ -22,12 +25,35 @@ export interface StoredAiConfig {
   temperature: number;
 }
 
+export interface StoredNeuralTtsConfig {
+  provider: NeuralTtsProvider;
+  baseUrl: string;
+  model: string;
+  voice: string;
+  azureRegion: string;
+  speed: number;
+  apiKey: string;
+}
+
 export interface PersistedData {
   tts: TtsSettings;
+  neuralTts: StoredNeuralTtsConfig;
   ai: StoredAiConfig;
   persona: PersonaConfig;
   faqs: FaqItem[];
   scripts: ScriptItem[];
+}
+
+export function createDefaultNeuralTtsConfig(): StoredNeuralTtsConfig {
+  return {
+    provider: 'siliconflow',
+    baseUrl: process.env.TTS_BASE_URL?.trim() || 'https://api.siliconflow.cn/v1',
+    model: process.env.TTS_MODEL?.trim() || 'FunAudioLLM/CosyVoice2-0.5B',
+    voice: process.env.TTS_VOICE?.trim() || 'FunAudioLLM/CosyVoice2-0.5B:claire',
+    azureRegion: process.env.AZURE_SPEECH_REGION?.trim() || 'eastasia',
+    speed: 1.05,
+    apiKey: process.env.TTS_API_KEY?.trim() || '',
+  };
 }
 
 export function createDefaultTtsSettings(): TtsSettings {
@@ -191,6 +217,7 @@ export class CompanionStore {
   private createDefaults(): PersistedData {
     return {
       tts: createDefaultTtsSettings(),
+      neuralTts: createDefaultNeuralTtsConfig(),
       ai: createDefaultAiConfig(),
       persona: createDefaultPersona(),
       faqs: createStarterFaqs(),
@@ -213,6 +240,13 @@ export class CompanionStore {
       if (!mergedAi.apiKey && process.env.AI_API_KEY?.trim()) {
         mergedAi.apiKey = process.env.AI_API_KEY.trim();
       }
+      const mergedNeural: StoredNeuralTtsConfig = {
+        ...defaults.neuralTts,
+        ...(parsed.neuralTts || {}),
+      };
+      if (!mergedNeural.apiKey && process.env.TTS_API_KEY?.trim()) {
+        mergedNeural.apiKey = process.env.TTS_API_KEY.trim();
+      }
       return {
         tts: {
           ...defaults.tts,
@@ -222,6 +256,7 @@ export class CompanionStore {
             ...(parsed.tts?.templates || {}),
           },
         },
+        neuralTts: mergedNeural,
         ai: mergedAi,
         persona: {
           ...defaults.persona,
@@ -245,6 +280,24 @@ export class CompanionStore {
 
   getTts(): TtsSettings {
     return structuredClone(this.data.tts);
+  }
+
+  getNeuralTtsInternal(): StoredNeuralTtsConfig {
+    return structuredClone(this.data.neuralTts);
+  }
+
+  getNeuralTtsPublic(): NeuralTtsConfigPublic {
+    const cfg = this.data.neuralTts;
+    return {
+      provider: cfg.provider,
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      voice: cfg.voice,
+      azureRegion: cfg.azureRegion,
+      speed: cfg.speed,
+      hasApiKey: Boolean(cfg.apiKey && cfg.apiKey.trim().length > 0),
+      apiKeyPreview: maskApiKey(cfg.apiKey),
+    };
   }
 
   getAiInternal(): StoredAiConfig {
@@ -271,6 +324,7 @@ export class CompanionStore {
   getPublicConfig(): AppConfigPublic {
     return {
       tts: this.getTts(),
+      neuralTts: this.getNeuralTtsPublic(),
       ai: this.getAiPublic(),
       persona: this.getPersona(),
     };
@@ -298,6 +352,10 @@ export class CompanionStore {
       this.data.tts = nextTts;
     }
 
+    if (update.neuralTts) {
+      this.applyNeuralTtsUpdate(update.neuralTts);
+    }
+
     if (update.ai) {
       this.applyAiUpdate(update.ai);
     }
@@ -314,6 +372,24 @@ export class CompanionStore {
 
     this.save();
     return this.getPublicConfig();
+  }
+
+  private applyNeuralTtsUpdate(ttsUpdate: NeuralTtsConfigUpdate): void {
+    const next = { ...this.data.neuralTts };
+    if (ttsUpdate.provider !== undefined) next.provider = ttsUpdate.provider;
+    if (ttsUpdate.baseUrl !== undefined) next.baseUrl = ttsUpdate.baseUrl.trim();
+    if (ttsUpdate.model !== undefined) next.model = ttsUpdate.model.trim();
+    if (ttsUpdate.voice !== undefined) next.voice = ttsUpdate.voice.trim();
+    if (ttsUpdate.azureRegion !== undefined) next.azureRegion = ttsUpdate.azureRegion.trim();
+    if (ttsUpdate.speed !== undefined) {
+      next.speed = clampNumber(ttsUpdate.speed, 0.6, 1.8, 1.05);
+    }
+    if (ttsUpdate.clearApiKey) {
+      next.apiKey = '';
+    } else if (typeof ttsUpdate.apiKey === 'string' && ttsUpdate.apiKey.trim().length > 0) {
+      next.apiKey = ttsUpdate.apiKey.trim();
+    }
+    this.data.neuralTts = next;
   }
 
   private applyAiUpdate(aiUpdate: AiConfigUpdate): void {

@@ -1,6 +1,8 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
   LiveEvent,
@@ -9,6 +11,12 @@ import type {
   TtsSettings,
   TtsSpeakPayload,
 } from '../shared/types.js';
+import {
+  type AudioBufferCache,
+  isNeuralTtsConfigured,
+  synthesizeNeuralSpeech,
+} from './neuralTts.js';
+import type { StoredNeuralTtsConfig } from './store.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +49,7 @@ export interface TtsDriver {
   isMacAvailable(): boolean;
   playChime(sound: SoundPreset): Promise<void>;
   speakMac(text: string, settings: TtsSettings): Promise<void>;
+  playAudioBuffer?(mp3: Buffer, volume: number): Promise<void>;
   cancelCurrent(): void;
 }
 
@@ -59,6 +68,32 @@ class SystemMacTtsDriver implements TtsDriver {
       await execFileAsync('afplay', [file]);
     } catch {
       // Ignore audio playback errors if output device is busy or unavailable
+    }
+  }
+
+  async playAudioBuffer(mp3: Buffer, volume: number): Promise<void> {
+    if (!this.isMacAvailable() || mp3.length === 0) return;
+    const tmpPath = path.join(os.tmpdir(), `douyin-tts-${crypto.randomUUID()}.mp3`);
+    fs.writeFileSync(tmpPath, mp3);
+    const safeVol = Math.min(1, Math.max(0.05, Number(volume) || 0.9)).toFixed(2);
+    try {
+      await new Promise<void>((resolve) => {
+        const child = spawn('afplay', ['-v', safeVol, tmpPath], { stdio: 'ignore' });
+        this.activeChild = child;
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (this.activeChild === child) {
+            this.activeChild = null;
+          }
+          resolve();
+        };
+        child.once('error', finish);
+        child.once('close', finish);
+      });
+    } finally {
+      fs.rm(tmpPath, { force: true }, () => {});
     }
   }
 
@@ -118,6 +153,13 @@ class SystemMacTtsDriver implements TtsDriver {
   }
 }
 
+function getVoiceQualityRank(name: string): number {
+  if (/(高级|Premium)/i.test(name)) return 0;
+  if (/(增强|Enhanced)/i.test(name)) return 1;
+  if (/Siri/i.test(name)) return 2;
+  return 3;
+}
+
 export function parseMacVoiceList(stdout: string): MacVoiceInfo[] {
   const voices: MacVoiceInfo[] = [];
   for (const line of stdout.split(/\r?\n/)) {
@@ -133,6 +175,9 @@ export function parseMacVoiceList(stdout: string): MacVoiceInfo[] {
     const aZh = a.locale.startsWith('zh_') || a.locale.startsWith('yue_') ? 0 : 1;
     const bZh = b.locale.startsWith('zh_') || b.locale.startsWith('yue_') ? 0 : 1;
     if (aZh !== bZh) return aZh - bZh;
+    const aRank = getVoiceQualityRank(a.name);
+    const bRank = getVoiceQualityRank(b.name);
+    if (aRank !== bRank) return aRank - bRank;
     return a.name.localeCompare(b.name);
   });
   return voices;
@@ -183,10 +228,17 @@ export interface TtsEngineCallbacks {
   onQueueChange?: (queueLength: number) => void;
 }
 
+export interface TtsEngineOptions {
+  getNeuralConfig?: () => StoredNeuralTtsConfig;
+  neuralSynthesizer?: (text: string, cfg: StoredNeuralTtsConfig) => Promise<Buffer>;
+  audioCache?: AudioBufferCache;
+}
+
 export class TtsEngine {
   private readonly getSettings: () => TtsSettings;
   private readonly driver: TtsDriver;
   private readonly callbacks: TtsEngineCallbacks;
+  private readonly neuralOptions: TtsEngineOptions;
   private readonly queue: TtsSpeakPayload[] = [];
   private readonly enterCooldown = new Map<string, number>();
   private enterBuffer: string[] = [];
@@ -200,10 +252,12 @@ export class TtsEngine {
     getSettings: () => TtsSettings,
     callbacks: TtsEngineCallbacks = {},
     driver: TtsDriver = new SystemMacTtsDriver(),
+    neuralOptions: TtsEngineOptions = {},
   ) {
     this.getSettings = getSettings;
     this.callbacks = callbacks;
     this.driver = driver;
+    this.neuralOptions = neuralOptions;
   }
 
   isMacSayAvailable(): boolean {
@@ -461,22 +515,26 @@ export class TtsEngine {
         this.activeSpeak = item;
         this.spokenCount += 1;
         this.callbacks.onQueueChange?.(this.queue.length);
-        this.callbacks.onSpeak?.(item);
 
         const settings = this.getSettings();
-        if (settings.engineMode === 'macos' && this.driver.isMacAvailable()) {
-          if (item.chime !== 'none') {
-            await this.driver.playChime(item.chime);
-          }
-          if (currentToken === this.skipToken) {
-            await this.driver.speakMac(item.text, settings);
-          }
-        } else if (settings.engineMode === 'chime-only') {
-          await delay(350);
+        if (settings.engineMode === 'neural') {
+          await this.playNeuralItem(item, settings, currentToken);
         } else {
-          // Browser mode or macOS fallback on Linux/Windows: give UI brief active window
-          const estimateMs = Math.min(4500, Math.max(900, item.text.length * 140));
-          await delay(estimateMs);
+          this.callbacks.onSpeak?.(item);
+          if (settings.engineMode === 'macos' && this.driver.isMacAvailable()) {
+            if (item.chime !== 'none') {
+              await this.driver.playChime(item.chime);
+            }
+            if (currentToken === this.skipToken) {
+              await this.driver.speakMac(item.text, settings);
+            }
+          } else if (settings.engineMode === 'chime-only') {
+            await delay(350);
+          } else {
+            // Browser mode or macOS fallback on Linux/Windows: give UI brief active window
+            const estimateMs = Math.min(4500, Math.max(900, item.text.length * 140));
+            await delay(estimateMs);
+          }
         }
 
         if (this.activeSpeak?.id === item.id) {
@@ -487,6 +545,47 @@ export class TtsEngine {
     } finally {
       this.processing = false;
     }
+  }
+
+  private async playNeuralItem(
+    item: TtsSpeakPayload,
+    settings: TtsSettings,
+    currentToken: number,
+  ): Promise<void> {
+    const neuralCfg = this.neuralOptions.getNeuralConfig?.();
+    const synth = this.neuralOptions.neuralSynthesizer ?? synthesizeNeuralSpeech;
+    let mp3: Buffer | null = null;
+
+    if (neuralCfg && isNeuralTtsConfigured(neuralCfg)) {
+      try {
+        mp3 = await synth(item.text, neuralCfg);
+      } catch {
+        mp3 = null;
+      }
+    }
+
+    if (this.driver.isMacAvailable()) {
+      this.callbacks.onSpeak?.(item);
+      if (item.chime !== 'none') {
+        await this.driver.playChime(item.chime);
+      }
+      if (currentToken !== this.skipToken) return;
+      if (mp3 && this.driver.playAudioBuffer) {
+        await this.driver.playAudioBuffer(mp3, settings.volume);
+      } else {
+        // Fallback to native macOS say so live room never goes silent
+        await this.driver.speakMac(item.text, settings);
+      }
+      return;
+    }
+
+    if (mp3 && this.neuralOptions.audioCache) {
+      this.neuralOptions.audioCache.set(item.id, mp3);
+      item.audioUrl = `/api/tts/audio/${encodeURIComponent(item.id)}`;
+    }
+    this.callbacks.onSpeak?.(item);
+    const estimateMs = Math.min(5500, Math.max(1000, item.text.length * 160));
+    await delay(estimateMs);
   }
 }
 

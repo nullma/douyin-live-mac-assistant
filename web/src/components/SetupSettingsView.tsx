@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Copy, Save, Settings2, Terminal, Volume2 } from 'lucide-react';
+import { CheckCircle2, Copy, Save, Settings2, Sparkles, Terminal, Volume2 } from 'lucide-react';
 import {
   AI_PROVIDER_PRESETS,
+  NEURAL_TTS_PRESETS,
   type AiProviderPreset,
   type AppConfigPublic,
   type BridgeStatus,
   type MacVoiceInfo,
+  type NeuralTtsProvider,
   type SoundPreset,
   type TtsEngineMode,
 } from '../../../shared/types';
@@ -42,6 +44,17 @@ export function SetupSettingsView({
   const [blockedKeywordsRaw, setBlockedKeywordsRaw] = useState(
     config.tts.blockedKeywords.join(', '),
   );
+
+  // Neural TTS form copy
+  const [neuralProvider, setNeuralProvider] = useState<NeuralTtsProvider>(config.neuralTts.provider);
+  const [neuralBaseUrl, setNeuralBaseUrl] = useState(config.neuralTts.baseUrl);
+  const [neuralModel, setNeuralModel] = useState(config.neuralTts.model);
+  const [neuralVoice, setNeuralVoice] = useState(config.neuralTts.voice);
+  const [neuralRegion, setNeuralRegion] = useState(config.neuralTts.azureRegion);
+  const [neuralSpeed, setNeuralSpeed] = useState(config.neuralTts.speed);
+  const [neuralKeyInput, setNeuralKeyInput] = useState('');
+  const [neuralTestMsg, setNeuralTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingNeural, setTestingNeural] = useState(false);
 
   // AI form copy
   const [preset, setPreset] = useState<AiProviderPreset>(config.ai.preset);
@@ -80,6 +93,16 @@ export function SetupSettingsView({
       .map((s) => s.trim())
       .filter(Boolean);
 
+  const buildNeuralPatch = () => ({
+    provider: neuralProvider,
+    baseUrl: neuralBaseUrl,
+    model: neuralModel,
+    voice: neuralVoice,
+    azureRegion: neuralRegion,
+    speed: neuralSpeed,
+    ...(neuralKeyInput.trim() ? { apiKey: neuralKeyInput.trim() } : {}),
+  });
+
   const handleSaveTts = async (e: React.FormEvent) => {
     e.preventDefault();
     const blockedUsers = parseTagList(blockedUsersRaw);
@@ -91,11 +114,62 @@ export function SetupSettingsView({
   const handlePreviewSpeak = async () => {
     const blockedUsers = parseTagList(blockedUsersRaw);
     const blockedKeywords = parseTagList(blockedKeywordsRaw);
-    await onConfigPatch({ tts: { ...tts, blockedUsers, blockedKeywords } });
+    await onConfigPatch({
+      tts: { ...tts, blockedUsers, blockedKeywords },
+      neuralTts: buildNeuralPatch(),
+    });
+    if (neuralKeyInput.trim()) setNeuralKeyInput('');
     try {
       await api.speak('欢迎新朋友来到直播间，当前发音人与语速已生效。', undefined, true);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '试听失败');
+    }
+  };
+
+  const handleSelectNeuralPreset = (nextProvider: NeuralTtsProvider) => {
+    setNeuralProvider(nextProvider);
+    setNeuralTestMsg(null);
+    const found = NEURAL_TTS_PRESETS.find((p) => p.id === nextProvider);
+    if (found && nextProvider !== 'custom') {
+      setNeuralBaseUrl(found.baseUrl);
+      setNeuralModel(found.defaultModel);
+      setNeuralVoice(found.defaultVoice);
+      if (found.defaultAzureRegion) {
+        setNeuralRegion(found.defaultAzureRegion);
+      }
+    }
+  };
+
+  const handleSaveNeural = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onConfigPatch({
+      tts: { ...tts, engineMode: 'neural' },
+      neuralTts: buildNeuralPatch(),
+    });
+    setTts((prev) => ({ ...prev, engineMode: 'neural' }));
+    setNeuralKeyInput('');
+    onToast('已保存并启用 AI 真人语音（点击「试听当前设置」即可体验）');
+  };
+
+  const handleClearNeuralKey = async () => {
+    await onConfigPatch({ neuralTts: { clearApiKey: true } });
+    setNeuralKeyInput('');
+    onToast('已清除本地保存的语音 API Key');
+  };
+
+  const handleTestNeural = async () => {
+    setTestingNeural(true);
+    setNeuralTestMsg(null);
+    try {
+      const res = await api.testNeuralTts(buildNeuralPatch());
+      setNeuralTestMsg({
+        ok: res.ok,
+        text: res.ok ? `${res.message}（${res.latencyMs}ms）` : res.message,
+      });
+    } catch (err) {
+      setNeuralTestMsg({ ok: false, text: err instanceof Error ? err.message : '测试失败' });
+    } finally {
+      setTestingNeural(false);
     }
   };
 
@@ -151,6 +225,7 @@ export function SetupSettingsView({
   };
 
   const activePresetMeta = AI_PROVIDER_PRESETS.find((p) => p.id === preset);
+  const activeNeuralPreset = NEURAL_TTS_PRESETS.find((p) => p.id === neuralProvider);
   const macEngineActive = tts.engineMode === 'macos' && status.macSayAvailable;
   const browserEngineActive =
     tts.engineMode === 'browser' || (tts.engineMode === 'macos' && !status.macSayAvailable);
@@ -239,6 +314,7 @@ export function SetupSettingsView({
                     void onConfigPatch({ tts: { engineMode: nextMode } });
                   }}
                 >
+                  <option value="neural">AI 真人语音（神经音色，最自然）</option>
                   <option value="macos">macOS 原生后台 say</option>
                   <option value="browser">浏览器 Web Speech</option>
                   <option value="chime-only">仅提示音</option>
@@ -283,6 +359,9 @@ export function SetupSettingsView({
                     placeholder="Mac 推荐 Tingting / Meijia"
                   />
                 )}
+                <span className="field-hint">
+                  觉得像机器人？在 Mac「系统设置 → 辅助功能 → 朗读内容 → 系统声音」下载「婷婷（增强）/ 丽丽（高级）」，刷新即可排在最前；或直接在右侧配置 AI 真人语音。
+                </span>
               </label>
             </div>
 
@@ -454,6 +533,185 @@ export function SetupSettingsView({
         </section>
 
         <div className="form-stack">
+          <section className="panel" aria-label="AI 真人语音配置">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Sparkles size={15} />
+                AI 真人语音配置（告别机械音）
+              </h2>
+              <span
+                className={`chip ${
+                  tts.engineMode === 'neural'
+                    ? 'emerald'
+                    : config.neuralTts.hasApiKey || neuralProvider === 'kokoro'
+                      ? 'sky'
+                      : ''
+                }`}
+              >
+                {config.neuralTts.hasApiKey
+                  ? `已保存 ${config.neuralTts.apiKeyPreview}`
+                  : neuralProvider === 'kokoro'
+                    ? '免 Key 本地模式'
+                    : '未配置 Key'}
+              </span>
+            </div>
+            <form className="panel-body form-stack" onSubmit={handleSaveNeural}>
+              <div className="preset-row">
+                {NEURAL_TTS_PRESETS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`preset-btn ${neuralProvider === item.id ? 'active' : ''}`}
+                    onClick={() => handleSelectNeuralPreset(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {activeNeuralPreset && (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {activeNeuralPreset.hint}
+                </p>
+              )}
+
+              {neuralProvider === 'azure' ? (
+                <label className="field">
+                  <span className="field-label">Azure 区域（Region）</span>
+                  <input
+                    id="cfg-neural-region"
+                    type="text"
+                    className="input"
+                    value={neuralRegion}
+                    onChange={(e) => setNeuralRegion(e.target.value)}
+                    placeholder="eastasia"
+                  />
+                </label>
+              ) : (
+                <div className="form-grid-2">
+                  <label className="field">
+                    <span className="field-label">API Base URL</span>
+                    <input
+                      id="cfg-neural-url"
+                      type="url"
+                      className="input"
+                      value={neuralBaseUrl}
+                      onChange={(e) => setNeuralBaseUrl(e.target.value)}
+                      placeholder="https://api.siliconflow.cn/v1"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">模型名称</span>
+                    <input
+                      id="cfg-neural-model"
+                      type="text"
+                      className="input"
+                      value={neuralModel}
+                      onChange={(e) => setNeuralModel(e.target.value)}
+                      placeholder="FunAudioLLM/CosyVoice2-0.5B"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="form-grid-2">
+                {activeNeuralPreset && activeNeuralPreset.voices.length > 0 && (
+                  <label className="field">
+                    <span className="field-label">推荐真人音色</span>
+                    <select
+                      id="cfg-neural-voice-preset"
+                      className="select"
+                      value={
+                        activeNeuralPreset.voices.some((v) => v.id === neuralVoice)
+                          ? neuralVoice
+                          : ''
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) setNeuralVoice(e.target.value);
+                      }}
+                    >
+                      <option value="">自定义音色 ID…</option>
+                      {activeNeuralPreset.voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="field">
+                  <span className="field-label">音色 ID（支持克隆音色）</span>
+                  <input
+                    id="cfg-neural-voice"
+                    type="text"
+                    className="input"
+                    value={neuralVoice}
+                    onChange={(e) => setNeuralVoice(e.target.value)}
+                    placeholder="如 zh-CN-XiaoxiaoNeural"
+                  />
+                </label>
+              </div>
+
+              <div className="form-grid-2">
+                <label className="field">
+                  <span className="field-label">语速倍率：{neuralSpeed.toFixed(2)}x</span>
+                  <input
+                    id="cfg-neural-speed"
+                    type="range"
+                    min={0.7}
+                    max={1.4}
+                    step={0.05}
+                    value={neuralSpeed}
+                    onChange={(e) => setNeuralSpeed(Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    语音 API Key{neuralProvider === 'kokoro' ? '（本地免填）' : '（留空保留原密钥）'}
+                  </span>
+                  <input
+                    id="cfg-neural-key"
+                    type="password"
+                    className="input"
+                    value={neuralKeyInput}
+                    onChange={(e) => setNeuralKeyInput(e.target.value)}
+                    placeholder={config.neuralTts.hasApiKey ? '已安全保存，输入新密钥可覆盖' : 'sk-...'}
+                  />
+                </label>
+              </div>
+
+              {neuralTestMsg && (
+                <div className={`inline-note ${neuralTestMsg.ok ? 'success' : 'error'}`}>
+                  {neuralTestMsg.text}
+                </div>
+              )}
+
+              <div className="command-group">
+                <button id="btn-save-neural" type="submit" className="btn btn-primary">
+                  <Save size={14} />
+                  保存并启用真人语音
+                </button>
+                <button
+                  id="btn-test-neural"
+                  type="button"
+                  className="btn"
+                  disabled={testingNeural}
+                  onClick={() => void handleTestNeural()}
+                >
+                  {testingNeural ? '测试中…' : '测试连接'}
+                </button>
+                {config.neuralTts.hasApiKey && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-danger"
+                    onClick={() => void handleClearNeuralKey()}
+                  >
+                    清除密钥
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+
           <section className="panel">
             <div className="panel-header">
               <h2 className="panel-title">

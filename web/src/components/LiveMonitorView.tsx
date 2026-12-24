@@ -150,6 +150,7 @@ export function LiveMonitorView({
     void onConfigPatch({ tts: { engineMode: mode } });
     const labelMap: Record<TtsEngineMode, string> = {
       macos: '已切换到 macOS 后台原生播报',
+      neural: '已切换到 AI 真人语音（神经音色）',
       browser: '已切换到浏览器语音播报',
       'chime-only': '已切换到仅提示音模式',
       muted: '已静音所有播报',
@@ -209,6 +210,7 @@ export function LiveMonitorView({
             value={config.tts.engineMode}
             onChange={(e) => handleEngineChange(e.target.value as TtsEngineMode)}
           >
+            <option value="neural">AI 真人语音（神经音色）</option>
             <option value="macos">macOS 后台播报 (say)</option>
             <option value="browser">浏览器语音播报</option>
             <option value="chime-only">仅提示音</option>

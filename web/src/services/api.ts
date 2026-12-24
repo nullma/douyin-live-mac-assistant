@@ -60,6 +60,22 @@ export const api = {
     }),
   skipSpeak: () => requestJson<{ ok: boolean }>('/api/tts/skip', { method: 'POST' }),
   clearQueue: () => requestJson<{ ok: boolean }>('/api/tts/clear', { method: 'POST' }),
+  testNeuralTts: (payload?: {
+    provider?: string;
+    baseUrl?: string;
+    model?: string;
+    voice?: string;
+    azureRegion?: string;
+    speed?: number;
+    apiKey?: string;
+  }) =>
+    requestJson<{ ok: boolean; latencyMs: number; bytes: number; message: string }>(
+      '/api/tts/test-neural',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      },
+    ),
   testAi: (payload?: { preset?: string; baseUrl?: string; model?: string; apiKey?: string }) =>
     requestJson<{ ok: boolean; latencyMs: number; message: string }>('/api/ai/test', {
       method: 'POST',

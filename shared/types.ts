@@ -2,7 +2,9 @@ export type LiveEventType = 'enter' | 'chat' | 'gift' | 'follow' | 'like' | 'sys
 
 export type LiveEventSource = 'extension' | 'webhook' | 'simulator';
 
-export type TtsEngineMode = 'macos' | 'browser' | 'chime-only' | 'muted';
+export type TtsEngineMode = 'macos' | 'neural' | 'browser' | 'chime-only' | 'muted';
+
+export type NeuralTtsProvider = 'siliconflow' | 'azure' | 'kokoro' | 'openai' | 'custom';
 
 export type SoundPreset = 'none' | 'glass' | 'tink' | 'ping' | 'pop';
 
@@ -61,6 +63,28 @@ export interface TtsSettings {
   blockedKeywords: string[];
 }
 
+export interface NeuralTtsConfigPublic {
+  provider: NeuralTtsProvider;
+  baseUrl: string;
+  model: string;
+  voice: string;
+  azureRegion: string;
+  speed: number;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+}
+
+export interface NeuralTtsConfigUpdate {
+  provider?: NeuralTtsProvider;
+  baseUrl?: string;
+  model?: string;
+  voice?: string;
+  azureRegion?: string;
+  speed?: number;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
 export interface AiConfigPublic {
   preset: AiProviderPreset;
   baseUrl: string;
@@ -92,12 +116,14 @@ export interface PersonaConfig {
 
 export interface AppConfigPublic {
   tts: TtsSettings;
+  neuralTts: NeuralTtsConfigPublic;
   ai: AiConfigPublic;
   persona: PersonaConfig;
 }
 
 export interface AppConfigUpdate {
   tts?: Partial<TtsSettings> & { templates?: Partial<TtsTemplates> };
+  neuralTts?: NeuralTtsConfigUpdate;
   ai?: AiConfigUpdate;
   persona?: Partial<PersonaConfig>;
 }
@@ -128,6 +154,7 @@ export interface TtsSpeakPayload {
   text: string;
   priority: number;
   chime: SoundPreset;
+  audioUrl?: string;
   createdAt: number;
 }
 
@@ -258,6 +285,105 @@ export const AI_PROVIDER_PRESETS: AiPresetMeta[] = [
     defaultModel: '',
     requiresKey: false,
     hint: '填写任意 OpenAI /v1/chat/completions 兼容地址与模型名',
+  },
+];
+
+export interface NeuralTtsPresetMeta {
+  id: NeuralTtsProvider;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  defaultVoice: string;
+  defaultAzureRegion?: string;
+  requiresKey: boolean;
+  hint: string;
+  voices: Array<{ id: string; label: string }>;
+}
+
+export const NEURAL_TTS_PRESETS: NeuralTtsPresetMeta[] = [
+  {
+    id: 'siliconflow',
+    label: '硅基流动 CosyVoice2',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'FunAudioLLM/CosyVoice2-0.5B',
+    defaultVoice: 'FunAudioLLM/CosyVoice2-0.5B:claire',
+    requiresKey: true,
+    hint: '超低延迟中文自然人声（CosyVoice2，国内直连极快，注册即送体验额度）',
+    voices: [
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:claire', label: 'Claire · 温柔女声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:diana', label: 'Diana · 欢快女声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:anna', label: 'Anna · 沉稳女声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:bella', label: 'Bella · 热情女声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:alex', label: 'Alex · 沉稳男声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:david', label: 'David · 活力男声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:charles', label: 'Charles · 磁性男声' },
+      { id: 'FunAudioLLM/CosyVoice2-0.5B:benjamin', label: 'Benjamin · 低沉男声' },
+    ],
+  },
+  {
+    id: 'azure',
+    label: '微软 Azure 晓晓/云希',
+    baseUrl: '',
+    defaultModel: '',
+    defaultVoice: 'zh-CN-XiaoxiaoNeural',
+    defaultAzureRegion: 'eastasia',
+    requiresKey: true,
+    hint: '微软官方 Speech API（每月 50 万字符免费额度），晓晓/云希自然度极高',
+    voices: [
+      { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 温暖自然女声' },
+      { id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 灵动年轻女声' },
+      { id: 'zh-CN-YunxiNeural', label: '云希 · 阳光少年男声' },
+      { id: 'zh-CN-YunjianNeural', label: '云健 · 爽朗解说男声' },
+      { id: 'zh-CN-YunyangNeural', label: '云扬 · 专业播音男声' },
+      { id: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北 · 东北幽默女声' },
+      { id: 'zh-TW-HsiaoChenNeural', label: '晓臻 · 台湾亲切女声' },
+      { id: 'zh-HK-HiuMaanNeural', label: '晓曼 · 粤语自然女声' },
+    ],
+  },
+  {
+    id: 'kokoro',
+    label: '本地 Kokoro（免费离线）',
+    baseUrl: 'http://127.0.0.1:8880/v1',
+    defaultModel: 'kokoro',
+    defaultVoice: 'zf_xiaoxiao',
+    requiresKey: false,
+    hint: 'Apache-2.0 开源本地神经语音，免 API Key（需本机运行 Kokoro-FastAPI）',
+    voices: [
+      { id: 'zf_xiaoxiao', label: '晓晓 · 自然女声 (zf_xiaoxiao)' },
+      { id: 'zf_xiaoyi', label: '晓伊 · 温柔女声 (zf_xiaoyi)' },
+      { id: 'zf_xiaobei', label: '晓北 · 轻快女声 (zf_xiaobei)' },
+      { id: 'zf_xiaoni', label: '晓妮 · 清晰女声 (zf_xiaoni)' },
+      { id: 'zm_yunxi', label: '云希 · 自然男声 (zm_yunxi)' },
+      { id: 'zm_yunjian', label: '云健 · 沉稳男声 (zm_yunjian)' },
+      { id: 'zm_yunyang', label: '云扬 · 播音男声 (zm_yunyang)' },
+    ],
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI TTS',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini-tts',
+    defaultVoice: 'nova',
+    requiresKey: true,
+    hint: '支持 gpt-4o-mini-tts / tts-1，自然度好且兼容任意代理',
+    voices: [
+      { id: 'nova', label: 'Nova · 温暖女声' },
+      { id: 'shimmer', label: 'Shimmer · 明亮女声' },
+      { id: 'coral', label: 'Coral · 自然亲切' },
+      { id: 'alloy', label: 'Alloy · 中性平衡' },
+      { id: 'onyx', label: 'Onyx · 沉稳男声' },
+      { id: 'echo', label: 'Echo · 温和男声' },
+    ],
+  },
+  {
+    id: 'custom',
+    label: '自定义兼容接口',
+    baseUrl: '',
+    defaultModel: '',
+    defaultVoice: '',
+    requiresKey: false,
+    hint: '兼容任意 OpenAI /v1/audio/speech 服务（如 MLX-Audio、FishAudio、GPT-SoVITS）',
+    voices: [],
   },
 ];
 
