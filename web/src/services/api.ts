@@ -53,10 +53,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  speak: (text: string, chime?: SoundPreset) =>
+  speak: (text: string, chime?: SoundPreset, interrupt?: boolean) =>
     requestJson<{ ok: boolean }>('/api/tts/speak', {
       method: 'POST',
-      body: JSON.stringify({ text, chime }),
+      body: JSON.stringify({ text, chime, interrupt }),
     }),
   skipSpeak: () => requestJson<{ ok: boolean }>('/api/tts/skip', { method: 'POST' }),
   clearQueue: () => requestJson<{ ok: boolean }>('/api/tts/clear', { method: 'POST' }),

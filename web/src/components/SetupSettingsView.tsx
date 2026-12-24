@@ -64,22 +64,39 @@ export function SetupSettingsView({
     return undefined;
   }, []);
 
+  useEffect(() => {
+    setTts(config.tts);
+    setBlockedUsersRaw(config.tts.blockedUsers.join(', '));
+    setBlockedKeywordsRaw(config.tts.blockedKeywords.join(', '));
+  }, [config.tts]);
+
   const webhookCurl = `curl -X POST http://127.0.0.1:18765/api/events \\
   -H "Content-Type: application/json" \\
   -d '{"type":"chat","user":"测试观众","content":"Mac 听见了吗？"}'`;
 
+  const parseTagList = (raw: string) =>
+    raw
+      .split(/[,，、\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
   const handleSaveTts = async (e: React.FormEvent) => {
     e.preventDefault();
-    const blockedUsers = blockedUsersRaw
-      .split(/[,，、\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const blockedKeywords = blockedKeywordsRaw
-      .split(/[,，、\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const blockedUsers = parseTagList(blockedUsersRaw);
+    const blockedKeywords = parseTagList(blockedKeywordsRaw);
     await onConfigPatch({ tts: { ...tts, blockedUsers, blockedKeywords } });
     onToast('播报与防刷屏设置已保存');
+  };
+
+  const handlePreviewSpeak = async () => {
+    const blockedUsers = parseTagList(blockedUsersRaw);
+    const blockedKeywords = parseTagList(blockedKeywordsRaw);
+    await onConfigPatch({ tts: { ...tts, blockedUsers, blockedKeywords } });
+    try {
+      await api.speak('欢迎新朋友来到直播间，当前发音人与语速已生效。', undefined, true);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '试听失败');
+    }
   };
 
   const handleSelectPreset = (nextPreset: AiProviderPreset) => {
@@ -134,6 +151,13 @@ export function SetupSettingsView({
   };
 
   const activePresetMeta = AI_PROVIDER_PRESETS.find((p) => p.id === preset);
+  const macEngineActive = tts.engineMode === 'macos' && status.macSayAvailable;
+  const browserEngineActive =
+    tts.engineMode === 'browser' || (tts.engineMode === 'macos' && !status.macSayAvailable);
+  const macVoiceMissing =
+    macVoices.length > 0 &&
+    Boolean(tts.macVoice) &&
+    !macVoices.some((v) => v.name === tts.macVoice);
 
   return (
     <>
@@ -193,9 +217,10 @@ export function SetupSettingsView({
               语音播报与防刷屏策略
             </h2>
             <button
+              id="btn-preview-tts"
               type="button"
               className="btn btn-sm"
-              onClick={() => void api.speak('欢迎新朋友来到直播间，当前语速与提示音正常。')}
+              onClick={() => void handlePreviewSpeak()}
             >
               试听当前设置
             </button>
@@ -208,7 +233,11 @@ export function SetupSettingsView({
                   id="cfg-engine-mode"
                   className="select"
                   value={tts.engineMode}
-                  onChange={(e) => setTts({ ...tts, engineMode: e.target.value as TtsEngineMode })}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as TtsEngineMode;
+                    setTts((prev) => ({ ...prev, engineMode: nextMode }));
+                    void onConfigPatch({ tts: { engineMode: nextMode } });
+                  }}
                 >
                   <option value="macos">macOS 原生后台 say</option>
                   <option value="browser">浏览器 Web Speech</option>
@@ -217,14 +246,27 @@ export function SetupSettingsView({
                 </select>
               </label>
               <label className="field">
-                <span className="field-label">macOS 发音人</span>
+                <span className="field-label">
+                  macOS 发音人（{macEngineActive ? '当前生效' : '仅 macOS 模式生效'}）
+                </span>
                 {macVoices.length > 0 ? (
                   <select
                     id="cfg-mac-voice"
                     className="select"
                     value={tts.macVoice}
-                    onChange={(e) => setTts({ ...tts, macVoice: e.target.value })}
+                    onChange={(e) => {
+                      const nextVoice = e.target.value;
+                      setTts((prev) => ({ ...prev, macVoice: nextVoice }));
+                      void onConfigPatch({ tts: { macVoice: nextVoice } });
+                      onToast(`已切换 macOS 发音人为 ${nextVoice || '系统默认语音'}`);
+                    }}
                   >
+                    <option value="">跟随 macOS 系统默认语音</option>
+                    {macVoiceMissing && (
+                      <option value={tts.macVoice}>
+                        {tts.macVoice}（未在当前系统列表中，建议重选）
+                      </option>
+                    )}
                     {macVoices.map((v) => (
                       <option key={`${v.name}-${v.locale}`} value={v.name}>
                         {v.name} ({v.locale})
@@ -246,16 +288,23 @@ export function SetupSettingsView({
 
             <div className="form-grid-2">
               <label className="field">
-                <span className="field-label">浏览器发音人</span>
+                <span className="field-label">
+                  浏览器发音人（{browserEngineActive ? '当前生效' : '仅浏览器模式生效'}）
+                </span>
                 <select
                   id="cfg-browser-voice"
                   className="select"
                   value={tts.browserVoice}
-                  onChange={(e) => setTts({ ...tts, browserVoice: e.target.value })}
+                  onChange={(e) => {
+                    const nextVoice = e.target.value;
+                    setTts((prev) => ({ ...prev, browserVoice: nextVoice }));
+                    void onConfigPatch({ tts: { browserVoice: nextVoice } });
+                    onToast(`已切换浏览器发音人为 ${nextVoice || '自动选择中文语音'}`);
+                  }}
                 >
                   <option value="">自动选择中文语音</option>
                   {browserVoices.map((v) => (
-                    <option key={v.name} value={v.name}>
+                    <option key={`${v.name}-${v.lang}`} value={v.name}>
                       {v.name} ({v.lang})
                     </option>
                   ))}

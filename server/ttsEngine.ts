@@ -12,7 +12,13 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-const VOICE_NAME_REGEX = /^[a-zA-Z0-9 ()_-]{1,64}$/;
+const MAC_VOICE_NAME_REGEX = /^[\p{L}\p{M}\p{N} ()（）_'.·-]+$/u;
+
+export function isValidMacVoiceName(voice: string): boolean {
+  const trimmed = voice.trim();
+  if (!trimmed || trimmed.length > 80 || trimmed.startsWith('-')) return false;
+  return MAC_VOICE_NAME_REGEX.test(trimmed);
+}
 
 const SOUND_FILES: Record<Exclude<SoundPreset, 'none'>, string> = {
   glass: '/System/Library/Sounds/Glass.aiff',
@@ -56,35 +62,48 @@ class SystemMacTtsDriver implements TtsDriver {
     }
   }
 
-  speakMac(text: string, settings: TtsSettings): Promise<void> {
-    if (!this.isMacAvailable()) return Promise.resolve();
+  private runSay(text: string, args: string[]): Promise<number | null> {
     return new Promise((resolve) => {
-      const safeRate = Math.round(Math.min(360, Math.max(90, settings.rate || 195)));
-      const args: string[] = ['-r', String(safeRate)];
-      if (settings.macVoice && VOICE_NAME_REGEX.test(settings.macVoice)) {
-        args.push('-v', settings.macVoice);
-      }
-
       // Pass untrusted viewer text strictly via stdin to prevent CLI flag or shell injection
       const child = spawn('say', args, { stdio: ['pipe', 'ignore', 'ignore'] });
       this.activeChild = child;
 
-      const finish = () => {
+      let settled = false;
+      const finish = (code: number | null) => {
+        if (settled) return;
+        settled = true;
         if (this.activeChild === child) {
           this.activeChild = null;
         }
-        resolve();
+        resolve(code);
       };
 
-      child.once('error', finish);
-      child.once('close', finish);
+      child.once('error', () => finish(1));
+      child.once('close', (code) => finish(code));
 
       try {
         child.stdin?.end(text, 'utf8');
       } catch {
-        finish();
+        finish(1);
       }
     });
+  }
+
+  async speakMac(text: string, settings: TtsSettings): Promise<void> {
+    if (!this.isMacAvailable()) return;
+    const safeRate = Math.round(Math.min(360, Math.max(90, settings.rate || 195)));
+    const trimmedVoice = (settings.macVoice || '').trim();
+    const args: string[] = ['-r', String(safeRate)];
+    const hasVoiceArg = isValidMacVoiceName(trimmedVoice);
+    if (hasVoiceArg) {
+      args.push('-v', trimmedVoice);
+    }
+
+    const code = await this.runSay(text, args);
+    // If the configured voice is unavailable on this Mac, retry once with the default voice
+    if (hasVoiceArg && code !== 0 && code !== null) {
+      await this.runSay(text, ['-r', String(safeRate)]);
+    }
   }
 
   cancelCurrent(): void {
@@ -99,27 +118,31 @@ class SystemMacTtsDriver implements TtsDriver {
   }
 }
 
+export function parseMacVoiceList(stdout: string): MacVoiceInfo[] {
+  const voices: MacVoiceInfo[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = line.match(/^(.+?)\s+([a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,4})+)\s+#\s*(.*)$/);
+    if (!match) continue;
+    voices.push({
+      name: match[1].trim(),
+      locale: match[2].trim(),
+      sample: match[3].trim(),
+    });
+  }
+  voices.sort((a, b) => {
+    const aZh = a.locale.startsWith('zh_') || a.locale.startsWith('yue_') ? 0 : 1;
+    const bZh = b.locale.startsWith('zh_') || b.locale.startsWith('yue_') ? 0 : 1;
+    if (aZh !== bZh) return aZh - bZh;
+    return a.name.localeCompare(b.name);
+  });
+  return voices;
+}
+
 export async function listMacVoices(): Promise<MacVoiceInfo[]> {
   if (process.platform !== 'darwin') return [];
   try {
     const { stdout } = await execFileAsync('say', ['-v', '?'], { maxBuffer: 2 * 1024 * 1024 });
-    const voices: MacVoiceInfo[] = [];
-    for (const line of stdout.split(/\r?\n/)) {
-      const match = line.match(/^(.+?)\s+([a-z]{2}_[A-Z]{2})\s+#\s*(.*)$/);
-      if (!match) continue;
-      voices.push({
-        name: match[1].trim(),
-        locale: match[2].trim(),
-        sample: match[3].trim(),
-      });
-    }
-    voices.sort((a, b) => {
-      const aZh = a.locale.startsWith('zh_') ? 0 : 1;
-      const bZh = b.locale.startsWith('zh_') ? 0 : 1;
-      if (aZh !== bZh) return aZh - bZh;
-      return a.name.localeCompare(b.name);
-    });
-    return voices;
+    return parseMacVoiceList(stdout);
   } catch {
     return [];
   }
@@ -261,10 +284,13 @@ export class TtsEngine {
     return true;
   }
 
-  speakManual(text: string, chime?: SoundPreset): TtsSpeakPayload | null {
+  speakManual(text: string, chime?: SoundPreset, interrupt = false): TtsSpeakPayload | null {
     const settings = this.getSettings();
     const clean = sanitizeSpeechText(text, Math.max(settings.maxTextLength, 140));
     if (!clean) return null;
+    if (interrupt) {
+      this.skipCurrent();
+    }
     const payload: TtsSpeakPayload = {
       id: `tts-${crypto.randomUUID().slice(0, 8)}`,
       eventType: 'manual',

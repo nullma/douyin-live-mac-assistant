@@ -18,7 +18,13 @@ import {
   createDefaultTtsSettings,
   createStarterFaqs,
 } from '../store.js';
-import { sanitizeSpeechText, TtsEngine, type TtsDriver } from '../ttsEngine.js';
+import {
+  isValidMacVoiceName,
+  parseMacVoiceList,
+  sanitizeSpeechText,
+  TtsEngine,
+  type TtsDriver,
+} from '../ttsEngine.js';
 
 describe('TtsEngine & sanitization', () => {
   it('sanitizes control chars, URLs, leading dashes, and long text', () => {
@@ -163,6 +169,80 @@ describe('TtsEngine & sanitization', () => {
 
     assert.equal(emitted.length, 1);
     assert.match(emitted[0], /小明、小红.*3 位朋友/);
+  });
+
+  it('validates localized macOS voice names and rejects unsafe flags/chars', () => {
+    for (const valid of [
+      '婷婷',
+      '美嘉',
+      'Eddy (中文（中国大陆）)',
+      'Flo (中文（中国大陆）)',
+      'Tingting',
+      'Amélie',
+    ]) {
+      assert.equal(isValidMacVoiceName(valid), true, `Expected valid voice name: ${valid}`);
+    }
+    for (const invalid of ['', '   ', '-v', '--bad', 'foo;bar', 'a\nb']) {
+      assert.equal(isValidMacVoiceName(invalid), false, `Expected invalid voice name: ${invalid}`);
+    }
+  });
+
+  it('parses mixed localized macOS voice output and prioritizes zh_/yue_', () => {
+    const sample = [
+      'Samantha            en_US    # Hello! My name is Samantha.',
+      'Sinji               yue_HK   # 你好，我叫善怡。',
+      'Eddy (中文（中国大陆）) zh_CN    # 你好！我叫Eddy。',
+      '婷婷                zh_CN    # 你好，我是婷婷。',
+      'Monica              es_419   # Hola!',
+    ].join('\n');
+
+    const parsed = parseMacVoiceList(sample);
+    assert.equal(parsed.length, 5);
+    assert.equal(parsed[0].locale, 'zh_CN');
+    assert.equal(parsed[1].locale, 'yue_HK');
+    assert.equal(parsed[2].locale, 'zh_CN');
+    assert.ok(parsed.some((v) => v.name === 'Eddy (中文（中国大陆）)'));
+    assert.ok(parsed.some((v) => v.name === '婷婷'));
+    assert.ok(parsed.some((v) => v.locale === 'es_419'));
+  });
+
+  it('cancels current speech when speakManual is called with interrupt=true', async () => {
+    const spoken: string[] = [];
+    let cancelled = 0;
+    let releaseFirst!: () => void;
+    let first = true;
+
+    const driver: TtsDriver = {
+      isMacAvailable: () => true,
+      playChime: async () => {},
+      speakMac: async (text: string) => {
+        spoken.push(text);
+        if (first) {
+          first = false;
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+      },
+      cancelCurrent: () => {
+        cancelled += 1;
+        releaseFirst?.();
+      },
+    };
+
+    const settings: TtsSettings = {
+      ...createDefaultTtsSettings(),
+      engineMode: 'macos',
+    };
+    const engine = new TtsEngine(() => settings, {}, driver);
+
+    engine.speakManual('第一条旧语音');
+    await new Promise((r) => setTimeout(r, 15));
+    engine.speakManual('第二条试听语音', undefined, true);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(cancelled, 1);
+    assert.deepEqual(spoken, ['第一条旧语音', '第二条试听语音']);
+    engine.destroy();
   });
 });
 

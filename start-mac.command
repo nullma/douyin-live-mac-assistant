@@ -24,9 +24,22 @@ if [ ! -d "web/node_modules" ]; then
   npm --prefix web install
 fi
 
-if [ ! -f "dist/server/index.js" ] || [ ! -f "web/dist/index.html" ]; then
+CURRENT_REV=""
+if [ -d ".git" ] && command -v git >/dev/null 2>&1; then
+  CURRENT_REV="$(git rev-parse HEAD 2>/dev/null || true)"
+fi
+BUILT_REV=""
+if [ -f "dist/.built_rev" ]; then
+  BUILT_REV="$(cat dist/.built_rev 2>/dev/null || true)"
+fi
+
+if [ ! -f "dist/server/index.js" ] || [ ! -f "web/dist/index.html" ] || { [ -n "$CURRENT_REV" ] && [ "$CURRENT_REV" != "$BUILT_REV" ]; }; then
   echo "[3/3] 正在构建本地控制台与服务端..."
   npm run build
+  if [ -n "$CURRENT_REV" ]; then
+    mkdir -p dist
+    printf '%s' "$CURRENT_REV" > dist/.built_rev
+  fi
 fi
 
 PORT="${PORT:-18765}"

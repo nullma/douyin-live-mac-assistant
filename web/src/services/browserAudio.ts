@@ -55,31 +55,48 @@ export function listBrowserChineseVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const voices = window.speechSynthesis.getVoices();
   return [...voices].sort((a, b) => {
-    const aZh = a.lang.toLowerCase().startsWith('zh') ? 0 : 1;
-    const bZh = b.lang.toLowerCase().startsWith('zh') ? 0 : 1;
+    const aLang = a.lang.toLowerCase();
+    const bLang = b.lang.toLowerCase();
+    const aZh = aLang.startsWith('zh') || aLang.startsWith('yue') ? 0 : 1;
+    const bZh = bLang.startsWith('zh') || bLang.startsWith('yue') ? 0 : 1;
     if (aZh !== bZh) return aZh - bZh;
     return a.name.localeCompare(b.name);
   });
 }
 
-export function speakInBrowser(text: string, settings: TtsSettings): void {
+export function speakInBrowser(
+  text: string,
+  settings: TtsSettings,
+  options?: { interrupt?: boolean },
+): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (options?.interrupt) {
+    window.speechSynthesis.cancel();
+  }
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = 'zh-CN';
   // Convert macOS WPM rate (~195 default) into browser speechSynthesis rate (~1.05)
   utter.rate = Math.max(0.6, Math.min(2.0, settings.rate / 185));
   utter.volume = Math.max(0, Math.min(1, settings.volume));
 
+  const voices = window.speechSynthesis.getVoices();
   if (settings.browserVoice) {
-    const matched = window.speechSynthesis
-      .getVoices()
-      .find((v) => v.name === settings.browserVoice);
-    if (matched) utter.voice = matched;
+    const matched = voices.find(
+      (v) => v.name === settings.browserVoice || v.voiceURI === settings.browserVoice,
+    );
+    if (matched) {
+      utter.voice = matched;
+      utter.lang = matched.lang || 'zh-CN';
+    }
   } else {
-    const zh = window.speechSynthesis
-      .getVoices()
-      .find((v) => v.lang.toLowerCase().startsWith('zh'));
-    if (zh) utter.voice = zh;
+    const zh = voices.find((v) => {
+      const lang = v.lang.toLowerCase();
+      return lang.startsWith('zh') || lang.startsWith('yue');
+    });
+    if (zh) {
+      utter.voice = zh;
+      utter.lang = zh.lang || 'zh-CN';
+    }
   }
 
   window.speechSynthesis.speak(utter);

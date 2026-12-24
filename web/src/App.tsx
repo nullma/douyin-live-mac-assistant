@@ -102,6 +102,7 @@ export function App() {
       (msg: WsServerMessage) => {
         if (msg.type === 'init') {
           setStatus(msg.status);
+          configRef.current = msg.config;
           setConfig(msg.config);
           setEvents(msg.events);
         } else if (msg.type === 'event') {
@@ -124,6 +125,7 @@ export function App() {
         } else if (msg.type === 'status') {
           setStatus(msg.status);
         } else if (msg.type === 'config_updated') {
+          configRef.current = msg.config;
           setConfig(msg.config);
         } else if (msg.type === 'tts_speak') {
           const currentCfg = configRef.current;
@@ -139,7 +141,9 @@ export function App() {
               playStudioChime(msg.payload.chime, currentCfg.tts.volume);
             }
             if (mode !== 'chime-only') {
-              speakInBrowser(msg.payload.text, currentCfg.tts);
+              speakInBrowser(msg.payload.text, currentCfg.tts, {
+                interrupt: msg.payload.eventType === 'manual',
+              });
             }
           }
         } else if (msg.type === 'tts_done') {
@@ -163,6 +167,7 @@ export function App() {
     async (patch: Parameters<typeof api.updateConfig>[0]) => {
       try {
         const next = await api.updateConfig(patch);
+        configRef.current = next;
         setConfig(next);
         if (patch.tts?.engineMode === 'muted') {
           cancelBrowserSpeech();

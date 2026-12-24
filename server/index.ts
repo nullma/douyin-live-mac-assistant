@@ -323,13 +323,15 @@ export async function createCompanionServer(
     }
 
     if (method === 'POST' && pathname === '/api/tts/speak') {
-      const body = await readJsonBody<{ text?: string; chime?: SoundPreset }>(req);
+      const body = await readJsonBody<{ text?: string; chime?: SoundPreset; interrupt?: boolean }>(
+        req,
+      );
       const text = (body.text || '').trim();
       if (!text) {
         sendJson(res, 400, { error: '请输入要朗读的文本' });
         return;
       }
-      const payload = tts.speakManual(text, body.chime);
+      const payload = tts.speakManual(text, body.chime, Boolean(body.interrupt));
       sendJson(res, 200, { ok: true, payload });
       return;
     }
