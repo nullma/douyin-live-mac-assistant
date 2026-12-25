@@ -10,7 +10,7 @@ import type {
 
 const MAX_EVENTS = 200;
 const DEDUP_WINDOW_MS = 3000;
-const EXTENSION_TTL_MS = 25000;
+export const EXTENSION_TTL_MS = 90000;
 
 export interface RawEventInput {
   type?: string;

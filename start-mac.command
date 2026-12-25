@@ -49,4 +49,9 @@ echo "正在启动本地伴侣服务：${URL}"
 echo "提示：关闭此终端窗口将停止后台语音播报服务。"
 
 (sleep 1.5 && open "${URL}" >/dev/null 2>&1 || true) &
-npm start
+if command -v caffeinate >/dev/null 2>&1; then
+  echo "已开启 macOS 防息屏防休眠保护（caffeinate -di），关闭此窗口即恢复默认休眠。"
+  exec caffeinate -di npm start
+else
+  exec npm start
+fi

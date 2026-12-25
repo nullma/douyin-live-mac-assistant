@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const toggleEnabled = document.getElementById('toggle-enabled');
+  const toggleKeepAlive = document.getElementById('toggle-keepalive');
   const serverUrlInput = document.getElementById('server-url');
   const customSelectorInput = document.getElementById('custom-selector');
   const feedback = document.getElementById('feedback');
@@ -16,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderStatus(state) {
     toggleEnabled.checked = Boolean(state.enabled);
+    toggleKeepAlive.checked = state.keepAlive !== undefined ? Boolean(state.keepAlive) : true;
     serverUrlInput.value = state.serverUrl || 'http://127.0.0.1:18765';
     customSelectorInput.value = state.customSelector || '';
     openConsole.href = state.serverUrl || 'http://127.0.0.1:18765';
@@ -52,6 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
   toggleEnabled.addEventListener('change', async () => {
     await chrome.storage.local.set({ enabled: toggleEnabled.checked });
     showFeedback(toggleEnabled.checked ? '已恢复监听' : '已暂停监听');
+    refresh();
+  });
+
+  toggleKeepAlive.addEventListener('change', async () => {
+    await chrome.storage.local.set({ keepAlive: toggleKeepAlive.checked });
+    showFeedback(toggleKeepAlive.checked ? '已开启防休眠与自动续播' : '已关闭防休眠与自动续播');
     refresh();
   });
 

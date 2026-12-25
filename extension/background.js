@@ -1,8 +1,11 @@
 const DEFAULT_SETTINGS = {
   serverUrl: 'http://127.0.0.1:18765',
   enabled: true,
+  keepAlive: true,
   customSelector: '',
 };
+
+const KEEPALIVE_ALARM = 'companion-keepalive';
 
 const EMPTY_STATS = {
   enter: 0,
@@ -14,12 +17,30 @@ const EMPTY_STATS = {
 let connected = false;
 
 async function getSettings() {
-  const data = await chrome.storage.local.get(['serverUrl', 'enabled', 'customSelector']);
+  const data = await chrome.storage.local.get([
+    'serverUrl',
+    'enabled',
+    'keepAlive',
+    'customSelector',
+  ]);
   return {
     serverUrl: (data.serverUrl || DEFAULT_SETTINGS.serverUrl).replace(/\/+$/, ''),
     enabled: data.enabled !== undefined ? Boolean(data.enabled) : DEFAULT_SETTINGS.enabled,
+    keepAlive: data.keepAlive !== undefined ? Boolean(data.keepAlive) : DEFAULT_SETTINGS.keepAlive,
     customSelector: typeof data.customSelector === 'string' ? data.customSelector.trim() : '',
   };
+}
+
+async function ensureKeepAliveAlarm() {
+  if (!chrome?.alarms) return;
+  try {
+    const existing = await chrome.alarms.get(KEEPALIVE_ALARM);
+    if (!existing) {
+      chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
+    }
+  } catch {
+    // Ignore alarms API errors
+  }
 }
 
 async function getStats() {
@@ -61,12 +82,33 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.storage.local.set({
     serverUrl: settings.serverUrl,
     enabled: settings.enabled,
+    keepAlive: settings.keepAlive,
     customSelector: settings.customSelector,
     connected: false,
     stats: EMPTY_STATS,
   });
   updateBadge(false, settings.enabled);
+  await ensureKeepAliveAlarm();
 });
+
+if (chrome?.runtime?.onStartup) {
+  chrome.runtime.onStartup.addListener(async () => {
+    const settings = await getSettings();
+    updateBadge(false, settings.enabled);
+    await ensureKeepAliveAlarm();
+  });
+}
+
+if (chrome?.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== KEEPALIVE_ALARM) return;
+    const settings = await getSettings();
+    const extra = await chrome.storage.local.get(['connected']);
+    updateBadge(Boolean(extra.connected), settings.enabled);
+  });
+}
+
+void ensureKeepAliveAlarm();
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== 'object') return false;

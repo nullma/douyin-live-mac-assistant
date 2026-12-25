@@ -12,6 +12,7 @@ import {
   suggestReplies,
 } from '../aiService.js';
 import { createCompanionServer, type CompanionServerHandle } from '../index.js';
+import { EventHub, EXTENSION_TTL_MS } from '../eventHub.js';
 import {
   createDefaultAiConfig,
   createDefaultPersona,
@@ -624,6 +625,41 @@ describe('HTTP & WebSocket integration', () => {
     } finally {
       await h2.close();
       fs.rmSync(tmpDir2, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps extensionConnected true across 60s throttled heartbeat interval', () => {
+    const origNow = Date.now;
+    let fakeNow = 1_700_000_000_000;
+    Date.now = () => fakeNow;
+    try {
+      assert.ok(EXTENSION_TTL_MS >= 90000);
+      const hub = new EventHub();
+      hub.recordHeartbeat({ roomTitle: '直播测试' });
+
+      // Simulate Chrome background 60s timer throttle
+      fakeNow += 60000;
+      const stThrottled = hub.buildStatus({
+        macSayAvailable: true,
+        wsClients: 1,
+        ttsQueueLength: 0,
+        activeSpeak: null,
+        spokenCount: 0,
+      });
+      assert.equal(stThrottled.extensionConnected, true);
+
+      // Simulate expired heartbeat past TTL
+      fakeNow += EXTENSION_TTL_MS;
+      const stExpired = hub.buildStatus({
+        macSayAvailable: true,
+        wsClients: 1,
+        ttsQueueLength: 0,
+        activeSpeak: null,
+        spokenCount: 0,
+      });
+      assert.equal(stExpired.extensionConnected, false);
+    } finally {
+      Date.now = origNow;
     }
   });
 });
