@@ -3,68 +3,224 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>抖音直播伴侣助手</title>
+    <title>抖音直播播报助手</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header class="header">
       <div class="brand">
         <span class="dot" id="status-dot"></span>
-        <div>
-          <h1>Mac 伴侣监听</h1>
-          <p id="status-text" class="sub">正在检测本地服务…</p>
+        <div class="brand-text">
+          <h1>抖音直播播报助手</h1>
+          <p id="status-text" class="sub">正在检测直播间…</p>
         </div>
       </div>
-      <label class="switch" title="暂停或恢复监听">
+      <label class="switch" title="开启或暂停语音播报">
         <input type="checkbox" id="toggle-enabled" checked />
         <span class="slider"></span>
       </label>
     </header>
 
-    <section class="stats">
-      <div class="stat">
-        <strong id="stat-enter">0</strong>
-        <span>进房</span>
+    <section class="action-bar" id="action-bar">
+      <button type="button" id="btn-focus-tab" class="btn secondary hidden">聚焦直播间</button>
+      <a
+        id="btn-open-douyin"
+        class="btn secondary"
+        href="https://live.douyin.com/"
+        target="_blank"
+        rel="noreferrer"
+      >
+        打开抖音直播 ↗
+      </a>
+      <button type="button" id="btn-pick" class="btn secondary hidden">🎯 点选公屏</button>
+      <button type="button" id="btn-preview" class="btn primary">🔊 试听声音</button>
+    </section>
+
+    <p class="pip-hint">打开直播间后，点右下角「📌 悬浮小窗」可置顶浮在 Mac 直播伴侣上方</p>
+
+    <section class="stats-wrap">
+      <div class="stats">
+        <div class="stat">
+          <strong id="stat-enter">0</strong>
+          <span>进房</span>
+        </div>
+        <div class="stat">
+          <strong id="stat-chat">0</strong>
+          <span>弹幕</span>
+        </div>
+        <div class="stat">
+          <strong id="stat-gift">0</strong>
+          <span>礼物</span>
+        </div>
+        <div class="stat">
+          <strong id="stat-follow">0</strong>
+          <span>关注</span>
+        </div>
       </div>
-      <div class="stat">
-        <strong id="stat-chat">0</strong>
-        <span>弹幕</span>
+      <button type="button" id="btn-reset-stats" class="link-btn">清零统计</button>
+    </section>
+
+    <section class="panel">
+      <div class="field">
+        <span class="field-label">语音引擎</span>
+        <div class="segmented" role="radiogroup" aria-label="语音引擎">
+          <button type="button" class="seg-btn active" data-engine="browser">
+            浏览器自带（免配置）
+          </button>
+          <button type="button" class="seg-btn" data-engine="ai">AI 云端真人语音</button>
+        </div>
       </div>
-      <div class="stat">
-        <strong id="stat-gift">0</strong>
-        <span>礼物</span>
+
+      <div class="field" id="browser-voice-section">
+        <label for="voice-select" class="field-label">发音人</label>
+        <select id="voice-select">
+          <option value="">自动优选最佳中文发音人</option>
+        </select>
+        <p id="edge-tip" class="mini-tip hidden">
+          💡 用 Microsoft Edge 打开可免费享「微软晓晓/云希」自然人声
+        </p>
       </div>
-      <div class="stat">
-        <strong id="stat-follow">0</strong>
-        <span>关注</span>
+
+      <div class="field hidden" id="ai-engine-hint">
+        <p class="mini-tip">
+          当前使用 AI 云端语音（需在下方「高级设置」填入 API Key；未填或失败会自动回退浏览器语音）
+        </p>
+      </div>
+
+      <div class="sliders">
+        <label class="slider-field">
+          <div class="slider-head">
+            <span>语速</span>
+            <strong id="rate-val">1.08×</strong>
+          </div>
+          <input id="rate-input" type="range" min="0.7" max="1.8" step="0.02" value="1.08" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-head">
+            <span>音量</span>
+            <strong id="vol-val">90%</strong>
+          </div>
+          <input id="vol-input" type="range" min="0" max="1" step="0.05" value="0.9" />
+        </label>
+      </div>
+
+      <div class="chips-grid">
+        <label class="chip-toggle"><input type="checkbox" id="chk-enter" /><span>播报进房</span></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-chat" /><span>播报弹幕</span></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-gift" /><span>播报礼物</span></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-follow" /><span>播报关注</span></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-chime" /><span>叮咚提示音</span></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-mute-video" /><span>静音直播画面</span></label>
+        <label class="chip-toggle span-2"><input type="checkbox" id="chk-keepalive" /><span>防休眠防暂停（推荐开启）</span></label>
       </div>
     </section>
 
-    <form id="settings-form" class="form">
-      <label>
-        <span>本地伴侣服务地址</span>
-        <input id="server-url" type="url" placeholder="http://127.0.0.1:18765" required />
-      </label>
-      <label>
-        <span>自定义弹幕容器选择器（可选）</span>
-        <input id="custom-selector" type="text" placeholder="留空自动识别抖音弹幕区域" />
-      </label>
-      <label class="checkbox-row">
-        <input id="toggle-keepalive" type="checkbox" checked />
-        <span>防休眠与防挂机自动续播（推荐开启）</span>
-      </label>
-      <p id="feedback" class="feedback" aria-live="polite"></p>
-      <div class="actions">
-        <button type="submit" class="btn primary">保存配置</button>
-        <button type="button" id="btn-test" class="btn">发送测试</button>
-      </div>
-    </form>
+    <details class="advanced" id="advanced-details">
+      <summary>高级设置（话术模板 / 屏蔽词 / AI 语音 Key / 选择器）</summary>
+      <form id="advanced-form" class="adv-form">
+        <div class="two-col">
+          <label>
+            <span>进房冷却（秒）</span>
+            <input id="enter-cooldown" type="number" min="0" max="600" step="5" />
+          </label>
+          <label>
+            <span>同时播报点赞</span>
+            <select id="select-read-like">
+              <option value="0">关闭（推荐）</option>
+              <option value="1">开启</option>
+            </select>
+          </label>
+        </div>
 
-    <footer class="footer">
-      <a id="open-console" href="http://127.0.0.1:18765" target="_blank" rel="noreferrer">
-        打开伴侣控制台 ↗
-      </a>
-    </footer>
+        <label>
+          <span>屏蔽用户（逗号或换行分隔）</span>
+          <input id="blocked-users" type="text" placeholder="例如：广告号, 机器人" />
+        </label>
+        <label>
+          <span>屏蔽关键词（逗号或换行分隔）</span>
+          <input id="blocked-keywords" type="text" placeholder="例如：加微, 兼职, 刷单" />
+        </label>
+
+        <div class="divider">播报话术模板</div>
+        <label>
+          <span>进房话术（支持 {user}）</span>
+          <input id="tpl-enter" type="text" />
+        </label>
+        <label>
+          <span>弹幕话术（支持 {user} {content}）</span>
+          <input id="tpl-chat" type="text" />
+        </label>
+        <label>
+          <span>礼物话术（支持 {user} {giftName} {giftCount}）</span>
+          <input id="tpl-gift" type="text" />
+        </label>
+
+        <div class="divider">AI 云端真人语音（可选）</div>
+        <label>
+          <span>服务预设</span>
+          <select id="ai-preset">
+            <option value="siliconflow">硅基流动 CosyVoice2（推荐 · 国内直连）</option>
+            <option value="azure">微软 Azure 官方语音（每月 50 万字免费）</option>
+            <option value="openai">OpenAI / 自定义 /v1/audio/speech</option>
+          </select>
+        </label>
+        <label>
+          <span>API Key（仅保存在本地浏览器）</span>
+          <input id="ai-api-key" type="password" autocomplete="off" placeholder="填入对应平台 API Key" />
+        </label>
+
+        <div id="ai-azure-fields" class="hidden">
+          <div class="two-col">
+            <label>
+              <span>Azure 区域</span>
+              <input id="azure-region" type="text" placeholder="eastasia" />
+            </label>
+            <label>
+              <span>Azure 音色</span>
+              <select id="azure-voice"></select>
+            </label>
+          </div>
+        </div>
+
+        <div id="ai-openai-fields">
+          <label>
+            <span>接口地址（Base URL）</span>
+            <input id="ai-base-url" type="url" placeholder="https://api.siliconflow.cn/v1/audio/speech" />
+          </label>
+          <div class="two-col">
+            <label>
+              <span>模型（Model）</span>
+              <input id="ai-model" type="text" placeholder="FunAudioLLM/CosyVoice2-0.5B" />
+            </label>
+            <label>
+              <span>音色（Voice）</span>
+              <input id="ai-voice" type="text" list="ai-voice-options" placeholder="选择或输入音色 ID" />
+              <datalist id="ai-voice-options"></datalist>
+            </label>
+          </div>
+        </div>
+
+        <div class="divider">抓取与兼容</div>
+        <label>
+          <span>自定义公屏 CSS 选择器（也可直接点上方 🎯）</span>
+          <input id="custom-selector" type="text" placeholder="留空自动识别抖音弹幕区域" />
+        </label>
+        <label class="checkbox-row">
+          <input id="chk-sync-local" type="checkbox" />
+          <span>同时转发给本地服务（可选进阶模式）</span>
+        </label>
+        <label id="local-url-wrap" class="hidden">
+          <span>本地服务地址</span>
+          <input id="server-url" type="url" placeholder="http://127.0.0.1:18765" />
+        </label>
+
+        <button type="submit" class="btn primary full">保存高级设置</button>
+      </form>
+    </details>
+
+    <p id="feedback" class="feedback" aria-live="polite"></p>
+
+    <script src="core.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
